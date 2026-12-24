@@ -62,26 +62,25 @@ jobs:
           grep -n -C 3 "ksud.gz" ksrc/KernelSU/kernel/runtime/ksud_integration.c
           python3 scripts/patch_stb_compat.py ksrc
 
-      - name: Configure kernel (exact stock STB config + SukiSU-Nova + Ralink RT5370)
+      - name: Configure kernel (strict allnoconfig + exact stock STB config + SukiSU-Nova + Ralink RT5370)
         run: |
           : > ksrc/.scmversion
-          cp config/stb_stock.config ksrc/.config
+          export PATH="$CLANG_BIN:$PATH"
+          KMAKE="make -C ksrc -j$(nproc) ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu-"
 
-          # Strip old LOCALVERSION lines cleanly before appending overrides
-          sed -i '/^CONFIG_LOCALVERSION/d; /^# CONFIG_LOCALVERSION/d' ksrc/.config
-          sed -i '/^CONFIG_MAC80211/d; /^# CONFIG_MAC80211/d' ksrc/.config
-          sed -i '/^CONFIG_RT2X00/d; /^# CONFIG_RT2X00/d; /^CONFIG_RT2800/d; /^# CONFIG_RT2800/d' ksrc/.config
-          sed -i '/^CONFIG_WLAN_VENDOR_RALINK/d; /^# CONFIG_WLAN_VENDOR_RALINK/d' ksrc/.config
-          sed -i '/^CONFIG_EEPROM_93CX6/d; /^# CONFIG_EEPROM_93CX6/d' ksrc/.config
+          # 1. Generate full allnoconfig so EVERY symbol absent from minified stb_stock.config stays explicitly 'is not set'!
+          $KMAKE allnoconfig
+          cp ksrc/.config /tmp/allno.config
 
-          cat <<'EOF' >> ksrc/.config
+          # 2. Explicit overrides ONLY (no unintended default y flips!)
+          cat <<'EOF' > /tmp/overrides.config
           CONFIG_LOCALVERSION="-android11-2-ga2d633f748bc-dirty"
           # CONFIG_LOCALVERSION_AUTO is not set
-          # Disable Khadas board fan MCU (defaults to y in LineageOS tree; not present on STB and calls modular meson_get_temperature)
           # CONFIG_KHADAS_MCU is not set
-          # SukiSU-Nova builtin-new (native 5.4, Clang CFI safe)
+          # SukiSU-Nova builtin-new (native 5.4, ThinLTO + Clang CFI safe syscall table + LSM hooks)
           CONFIG_KSU=y
-          CONFIG_KSU_HACK_ARM64_BRANCH_LINK=y
+          # CONFIG_KSU_HACK_ARM64_BRANCH_LINK is not set
+          CONFIG_KSU_TAMPER_SYSCALL_TABLE=y
           CONFIG_KSU_LSM_SECURITY_HOOKS=y
           CONFIG_KSU_FEATURE_ADBROOT=y
           # CONFIG_KSU_SUSFS is not set
@@ -112,22 +111,31 @@ jobs:
           CONFIG_RT2800USB_UNKNOWN=y
           EOF
 
-          export PATH="$CLANG_BIN:$PATH"
-          make -C ksrc -j"$(nproc)" \
-            ARCH=arm64 \
-            CC=clang \
-            LD=ld.lld \
-            AR=llvm-ar \
-            NM=llvm-nm \
-            OBJCOPY=llvm-objcopy \
-            OBJDUMP=llvm-objdump \
-            STRIP=llvm-strip \
-            CLANG_TRIPLE=aarch64-linux-gnu- \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            olddefconfig
+          python3 scripts/merge_strict_config.py /tmp/allno.config config/stb_stock.config /tmp/overrides.config ksrc/.config
+          $KMAKE olddefconfig
+
+          echo "=== Strict Config Diff vs Stock STB ==="
+          python3 - <<'PY'
+          def parse(p):
+              d = {}
+              for l in open(p):
+                  s = l.strip()
+                  if s.startswith("CONFIG_") and "=" in s:
+                      k, v = s.split("=", 1)
+                      d[k] = v
+              return d
+          stock = parse("config/stb_stock.config")
+          cur = parse("ksrc/.config")
+          extra = [(k, v) for k, v in sorted(cur.items()) if v in ("y", "m") and stock.get(k) != v and not any(k.startswith(p) for p in ("CONFIG_KSU", "CONFIG_MAC80211", "CONFIG_RT2", "CONFIG_WLAN_VENDOR_RALINK", "CONFIG_EEPROM_93CX6", "CONFIG_LOCALVERSION"))]
+          dropped = [(k, v) for k, v in sorted(stock.items()) if v in ("y", "m") and cur.get(k) != v and not k.startswith("CONFIG_LOCALVERSION")]
+          print(f"Extra unintended configs: {len(extra)}")
+          for k, v in extra[:30]: print(f"  + {k}={v}")
+          print(f"Dropped stock configs: {len(dropped)}")
+          for k, v in dropped[:30]: print(f"  - {k}={v}")
+          PY
 
           echo "=== Key Active Configs ==="
-          grep -E "^CONFIG_(LOCALVERSION|KSU|MAC80211|RT2X00|RT2800|EEPROM_93CX6|MODVERSIONS|CFI_CLANG|CFI_PERMISSIVE|LTO_CLANG|PINCTRL_MESON_SC2|COMMON_CLK_SC2)" ksrc/.config
+          grep -E "^CONFIG_(LOCALVERSION|KSU|MAC80211|RT2X00|RT2800|EEPROM_93CX6|MODVERSIONS|CFI_CLANG|CFI_PERMISSIVE|LTO_CLANG|PINCTRL_MESON_SC2|COMMON_CLK_SC2|DEBUG_PREEMPT|FAIR_GROUP_SCHED|EFI)" ksrc/.config || true
 
       - name: Compile native Image.gz + modules (generates Module.symvers)
         run: |
