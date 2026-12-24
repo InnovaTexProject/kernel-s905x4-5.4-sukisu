@@ -124,6 +124,10 @@ jobs:
           grep -q "^# CONFIG_FAIR_GROUP_SCHED is not set$" ksrc/.config
           grep -q "^# CONFIG_SLAB_MERGE_DEFAULT is not set$" ksrc/.config
           grep -q "^# CONFIG_EFI is not set$" ksrc/.config
+          grep -q "^# CONFIG_DEBUG_FS is not set$" ksrc/.config
+          grep -q "^# CONFIG_DMABUF_SYSFS_STATS is not set$" ksrc/.config
+          grep -q "^# CONFIG_LOCK_EVENT_COUNTS is not set$" ksrc/.config
+          grep -q "^# CONFIG_AMLOGIC_DEBUG_FTRACE_PSTORE is not set$" ksrc/.config
           grep -q "^CONFIG_KSU=y$" ksrc/.config
           grep -q "^CONFIG_KSU_TAMPER_SYSCALL_TABLE=y$" ksrc/.config
           grep -q "^CONFIG_RT2800USB=y$" ksrc/.config
@@ -187,12 +191,17 @@ jobs:
 
       - name: Package artifacts
         run: |
-          mkdir -p dist
+          export PATH="$CLANG_BIN:$PATH"
+          mkdir -p dist /tmp/mod_flat
           cp ksrc/arch/arm64/boot/Image.gz dist/Image.gz
           cp ksrc/Module.symvers dist/Module.symvers
           cp ksrc/.config dist/built.config
           cp kmi_audit_report.txt dist/kmi_audit_report.txt
-          (cd dist && sha256sum Image.gz Module.symvers built.config > SHA256SUMS.txt)
+          find ksrc -name '*.ko' -type f -exec cp {} /tmp/mod_flat/ \;
+          llvm-strip --strip-debug /tmp/mod_flat/*.ko
+          tar -czf dist/modules.tar.gz -C /tmp/mod_flat .
+          echo "Packaged $(ls /tmp/mod_flat/*.ko | wc -l) built .ko modules into dist/modules.tar.gz"
+          (cd dist && sha256sum Image.gz Module.symvers built.config modules.tar.gz > SHA256SUMS.txt)
           ls -lh dist/
 
       - name: Upload Build Artifacts
