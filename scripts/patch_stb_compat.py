@@ -69,17 +69,9 @@ if "extern_bt_set_enable" not in txt:
 # 4. kernel/module.c -> soften check_version CRC rejection on matching 5.4.125 vermagic
 mod_c = ksrc / "kernel/module.c"
 txt = mod_c.read_text()
-old_bad = 'pr_warn("%s: disagrees about version of symbol %s\\n",'
+old_ret = "return ignore_check_version;"
 if "INNOVATEX_SOFT_MODVERSIONS" not in txt:
-    idx = txt.find(old_bad)
-    assert idx != -1, "check_version mismatch branch not found"
-    # Find `goto bad_version;` right after old_bad
-    gb = txt.find("goto bad_version;", idx)
-    assert gb != -1 and gb - idx < 250, "goto bad_version not near pr_warn"
-    replacement = (
-        '/* INNOVATEX_SOFT_MODVERSIONS: allow stock 5.4.125 vendor .ko on matching vermagic */\n'
-        '\t\treturn 1;'
-    )
-    txt = txt[:gb] + replacement + txt[gb + len("goto bad_version;"):]
+    assert old_ret in txt, "return ignore_check_version; not found in kernel/module.c"
+    txt = txt.replace(old_ret, "return 1; /* INNOVATEX_SOFT_MODVERSIONS */", 1)
     mod_c.write_text(txt)
     print("Patched soft MODVERSIONS check_version() in kernel/module.c")
