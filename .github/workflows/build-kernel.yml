@@ -60,6 +60,7 @@ jobs:
 
           python3 scripts/patch_sukisu_ksud.py ksrc/KernelSU/kernel/runtime/ksud_integration.c
           grep -n -C 3 "ksud.gz" ksrc/KernelSU/kernel/runtime/ksud_integration.c
+          python3 scripts/patch_stb_compat.py ksrc
 
       - name: Configure kernel (exact stock STB config + SukiSU-Nova + Ralink RT5370)
         run: |
@@ -150,12 +151,19 @@ jobs:
           echo "=== Built kernel release ==="
           cat ksrc/include/config/kernel.release
 
-      - name: Audit KMI compatibility against stock STB vendor modules
+      - name: Audit KMI compatibility against stock STB vendor_a + vendor_boot_a modules
         run: |
+          echo "=== vendor_a critical modules ===" | tee kmi_audit_report.txt
           python3 scripts/audit_kmi.py \
             ksrc/Module.symvers \
             symvers/stb_vmlinux.symvers \
-            symvers/vendor_required_syms.txt | tee kmi_audit_report.txt
+            symvers/vendor_required_syms.txt | tee -a kmi_audit_report.txt
+          echo "" | tee -a kmi_audit_report.txt
+          echo "=== vendor_boot_a (all 62 modules) ===" | tee -a kmi_audit_report.txt
+          python3 scripts/audit_kmi.py \
+            ksrc/Module.symvers \
+            symvers/stb_vmlinux.symvers \
+            symvers/vendor_boot_syms.txt | tee -a kmi_audit_report.txt
 
       - name: Package artifacts
         run: |
