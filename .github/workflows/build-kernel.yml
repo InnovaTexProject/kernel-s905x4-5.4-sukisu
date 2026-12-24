@@ -62,17 +62,17 @@ jobs:
           grep -n -C 3 "ksud.gz" ksrc/KernelSU/kernel/runtime/ksud_integration.c
           python3 scripts/patch_stb_compat.py ksrc
 
-      - name: Configure kernel (strict allnoconfig + exact stock STB config + SukiSU-Nova + Ralink RT5370)
+      - name: Configure kernel (meson64_a64_R_defconfig + stock STB delta + SukiSU-Nova + Ralink RT5370)
         run: |
           : > ksrc/.scmversion
           export PATH="$CLANG_BIN:$PATH"
           KMAKE="make -C ksrc -j$(nproc) ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu-"
 
-          # 1. Generate full allnoconfig so EVERY symbol absent from minified stb_stock.config stays explicitly 'is not set'!
-          $KMAKE allnoconfig
-          cp ksrc/.config /tmp/allno.config
+          # 1. Start from Amlogic official Android 11 SC2 defconfig (preserves all choice menus & explicit '# is not set' lines!)
+          $KMAKE meson64_a64_R_defconfig
+          cp ksrc/.config /tmp/base_r.config
 
-          # 2. Explicit overrides ONLY (no unintended default y flips!)
+          # 2. Explicit overrides ONLY
           cat <<'EOF' > /tmp/overrides.config
           CONFIG_LOCALVERSION="-android11-2-ga2d633f748bc-dirty"
           # CONFIG_LOCALVERSION_AUTO is not set
@@ -111,8 +111,23 @@ jobs:
           CONFIG_RT2800USB_UNKNOWN=y
           EOF
 
-          python3 scripts/merge_strict_config.py /tmp/allno.config config/stb_stock.config /tmp/overrides.config ksrc/.config
+          python3 scripts/merge_strict_config.py /tmp/base_r.config config/stb_stock.config /tmp/overrides.config ksrc/.config
           $KMAKE olddefconfig
+
+          # Hard gate: verify critical ABI flags BEFORE wasting 18 minutes compiling!
+          grep -q "^CONFIG_THINLTO=y$" ksrc/.config
+          grep -q "^CONFIG_LTO_CLANG=y$" ksrc/.config
+          grep -q "^CONFIG_CFI_CLANG=y$" ksrc/.config
+          grep -q "^CONFIG_CFI_PERMISSIVE=y$" ksrc/.config
+          grep -q "^CONFIG_PREEMPT=y$" ksrc/.config
+          grep -q "^# CONFIG_DEBUG_PREEMPT is not set$" ksrc/.config
+          grep -q "^# CONFIG_FAIR_GROUP_SCHED is not set$" ksrc/.config
+          grep -q "^# CONFIG_SLAB_MERGE_DEFAULT is not set$" ksrc/.config
+          grep -q "^# CONFIG_EFI is not set$" ksrc/.config
+          grep -q "^CONFIG_KSU=y$" ksrc/.config
+          grep -q "^CONFIG_KSU_TAMPER_SYSCALL_TABLE=y$" ksrc/.config
+          grep -q "^CONFIG_RT2800USB=y$" ksrc/.config
+          echo "=== ALL CRITICAL ABI CONFIG GATES PASSED! ==="
 
           echo "=== Strict Config Diff vs Stock STB ==="
           python3 - <<'PY'
@@ -133,9 +148,6 @@ jobs:
           print(f"Dropped stock configs: {len(dropped)}")
           for k, v in dropped[:30]: print(f"  - {k}={v}")
           PY
-
-          echo "=== Key Active Configs ==="
-          grep -E "^CONFIG_(LOCALVERSION|KSU|MAC80211|RT2X00|RT2800|EEPROM_93CX6|MODVERSIONS|CFI_CLANG|CFI_PERMISSIVE|LTO_CLANG|PINCTRL_MESON_SC2|COMMON_CLK_SC2|DEBUG_PREEMPT|FAIR_GROUP_SCHED|EFI)" ksrc/.config || true
 
       - name: Compile native Image.gz + modules (generates Module.symvers)
         run: |
