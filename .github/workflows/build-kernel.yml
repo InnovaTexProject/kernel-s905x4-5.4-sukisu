@@ -42,13 +42,12 @@ jobs:
           "$HOME/tc/clang-r383902/bin/clang" --version
           echo "CLANG_BIN=$HOME/tc/clang-r383902/bin" >> "$GITHUB_ENV"
 
-      - name: Clone LineageOS Amlogic 5.4.125 kernel source (exact 2022-04-06 r-amlogic ABI commit 26fbcd3cacef)
+      - name: Fetch LineageOS Amlogic 5.4.125 kernel source (exact 2022-04-06 r-amlogic ABI commit 26fbcd3cacef)
         run: |
+          SHA=26fbcd3cacef8844651a0aab1e9a7b795718cffc
           mkdir -p ksrc
-          git -C ksrc init
-          git -C ksrc remote add origin https://github.com/LineageOS/android_kernel_amlogic_linux-5.4.git
-          git -C ksrc fetch --depth=1 origin 26fbcd3cacef
-          git -C ksrc checkout FETCH_HEAD
+          curl -fsSL "https://github.com/LineageOS/android_kernel_amlogic_linux-5.4/archive/${SHA}.tar.gz" \
+            | tar -xz --strip-components=1 -C ksrc
           head -n 6 ksrc/Makefile
 
       - name: Integrate SukiSU-Nova (builtin-new) + Auto-Install ksud hook
