@@ -11,6 +11,10 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [sukisu-ralink, pure-control]
 
     steps:
       - name: Checkout repository
@@ -42,42 +46,46 @@ jobs:
           "$HOME/tc/clang-r383902/bin/clang" --version
           echo "CLANG_BIN=$HOME/tc/clang-r383902/bin" >> "$GITHUB_ENV"
 
-      - name: Fetch LineageOS Amlogic 5.4.125 kernel source (exact 2022-04-06 r-amlogic ABI commit 26fbcd3cacef)
+      - name: Fetch LineageOS Amlogic 5.4.125 kernel source (2021-07-19 pre-T7/DRM/USB ABI commit 93687fbe73a1)
         run: |
-          SHA=26fbcd3cacef8844651a0aab1e9a7b795718cffc
+          SHA=93687fbe73a1109460a57be9dacda7c009d18047
           mkdir -p ksrc
           curl -fsSL "https://github.com/LineageOS/android_kernel_amlogic_linux-5.4/archive/${SHA}.tar.gz" \
             | tar -xz --strip-components=1 -C ksrc
           head -n 6 ksrc/Makefile
 
-      - name: Integrate SukiSU-Nova (builtin-new) + Auto-Install ksud hook
+      - name: Apply STB compat (+ SukiSU-Nova if sukisu-ralink)
         run: |
-          git clone -b builtin-new \
-            https://github.com/SukiSU-Nova/SukiSU-Nova.git \
-            ksrc/KernelSU
-          ln -sf ../KernelSU/kernel ksrc/drivers/kernelsu
-          grep -q "kernelsu" ksrc/drivers/Makefile || printf "\nobj-\$(CONFIG_KSU) += kernelsu/\n" >> ksrc/drivers/Makefile
-          grep -q "drivers/kernelsu/Kconfig" ksrc/drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' ksrc/drivers/Kconfig
+          if [ "${{ matrix.variant }}" = "sukisu-ralink" ]; then
+            git clone -b builtin-new \
+              https://github.com/SukiSU-Nova/SukiSU-Nova.git \
+              ksrc/KernelSU
+            ln -sf ../KernelSU/kernel ksrc/drivers/kernelsu
+            grep -q "kernelsu" ksrc/drivers/Makefile || printf "\nobj-\$(CONFIG_KSU) += kernelsu/\n" >> ksrc/drivers/Makefile
+            grep -q "drivers/kernelsu/Kconfig" ksrc/drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' ksrc/drivers/Kconfig
 
-          python3 scripts/patch_sukisu_ksud.py ksrc/KernelSU/kernel/runtime/ksud_integration.c
-          grep -n -C 3 "ksud.gz" ksrc/KernelSU/kernel/runtime/ksud_integration.c
+            python3 scripts/patch_sukisu_ksud.py ksrc/KernelSU/kernel/runtime/ksud_integration.c
+            grep -n -C 3 "ksud.gz" ksrc/KernelSU/kernel/runtime/ksud_integration.c
+          fi
           python3 scripts/patch_stb_compat.py ksrc
 
-      - name: Configure kernel (meson64_a64_R_defconfig + stock STB delta + SukiSU-Nova + Ralink RT5370)
+      - name: Configure kernel (${{ matrix.variant }})
         run: |
           : > ksrc/.scmversion
           export PATH="$CLANG_BIN:$PATH"
           KMAKE="make -C ksrc -j$(nproc) ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu-"
 
-          # 1. Start from Amlogic official Android 11 SC2 defconfig (preserves all choice menus & explicit '# is not set' lines!)
           $KMAKE meson64_a64_R_defconfig
           cp ksrc/.config /tmp/base_r.config
 
-          # 2. Explicit overrides ONLY
           cat <<'EOF' > /tmp/overrides.config
           CONFIG_LOCALVERSION="-android11-2-ga2d633f748bc-dirty"
           # CONFIG_LOCALVERSION_AUTO is not set
           # CONFIG_KHADAS_MCU is not set
+          EOF
+
+          if [ "${{ matrix.variant }}" = "sukisu-ralink" ]; then
+            cat <<'EOF' >> /tmp/overrides.config
           # SukiSU-Nova builtin-new (native 5.4, ThinLTO + Clang CFI safe syscall table + LSM hooks)
           CONFIG_KSU=y
           # CONFIG_KSU_HACK_ARM64_BRANCH_LINK is not set
@@ -111,6 +119,7 @@ jobs:
           CONFIG_RT2800USB_RT55XX=y
           CONFIG_RT2800USB_UNKNOWN=y
           EOF
+          fi
 
           python3 scripts/merge_strict_config.py /tmp/base_r.config config/stb_stock.config /tmp/overrides.config ksrc/.config
           $KMAKE olddefconfig
@@ -135,8 +144,7 @@ jobs:
           for k, v in dropped[:40]: print(f"  - {k}={v}")
           PY
 
-          # Hard gate: verify critical ABI flags BEFORE wasting 10 minutes compiling!
-          for cfg in CONFIG_THINLTO CONFIG_LTO_CLANG CONFIG_CFI_CLANG CONFIG_CFI_PERMISSIVE CONFIG_PREEMPT CONFIG_KSU CONFIG_KSU_TAMPER_SYSCALL_TABLE CONFIG_RT2800USB; do
+          for cfg in CONFIG_THINLTO CONFIG_LTO_CLANG CONFIG_CFI_CLANG CONFIG_CFI_PERMISSIVE CONFIG_PREEMPT; do
             grep -q "^${cfg}=y$" ksrc/.config || { echo "FAIL: missing ${cfg}=y"; exit 1; }
           done
           for cfg in CONFIG_DEBUG_PREEMPT CONFIG_FAIR_GROUP_SCHED CONFIG_SLAB_MERGE_DEFAULT CONFIG_EFI CONFIG_DEBUG_FS CONFIG_DMABUF_SYSFS_STATS CONFIG_LOCK_EVENT_COUNTS CONFIG_AMLOGIC_DEBUG_FTRACE_PSTORE; do
@@ -145,6 +153,11 @@ jobs:
               exit 1
             fi
           done
+          if [ "${{ matrix.variant }}" = "sukisu-ralink" ]; then
+            for cfg in CONFIG_KSU CONFIG_KSU_TAMPER_SYSCALL_TABLE CONFIG_RT2800USB; do
+              grep -q "^${cfg}=y$" ksrc/.config || { echo "FAIL: missing ${cfg}=y"; exit 1; }
+            done
+          fi
           echo "=== ALL CRITICAL ABI CONFIG GATES PASSED! ==="
 
       - name: Compile native Image.gz + modules (generates Module.symvers)
@@ -166,7 +179,6 @@ jobs:
             Image.gz modules
 
           ls -lh ksrc/arch/arm64/boot/Image ksrc/arch/arm64/boot/Image.gz ksrc/Module.symvers
-          echo "=== Built kernel release ==="
           cat ksrc/include/config/kernel.release
 
       - name: Audit KMI compatibility against stock STB vendor_a + vendor_boot_a modules
@@ -194,12 +206,11 @@ jobs:
           find ksrc -name '*.ko' -type f -exec cp {} /tmp/mod_flat/ \;
           llvm-strip --strip-debug /tmp/mod_flat/*.ko
           tar -czf dist/modules.tar.gz -C /tmp/mod_flat .
-          echo "Packaged $(ls /tmp/mod_flat/*.ko | wc -l) built .ko modules into dist/modules.tar.gz"
           (cd dist && sha256sum Image.gz Module.symvers built.config modules.tar.gz > SHA256SUMS.txt)
           ls -lh dist/
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: s905x4-kernel-5.4.125-sukisu-ralink
+          name: s905x4-kernel-5.4.125-${{ matrix.variant }}
           path: dist/
