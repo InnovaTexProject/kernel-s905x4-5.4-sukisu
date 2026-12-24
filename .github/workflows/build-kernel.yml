@@ -76,6 +76,8 @@ jobs:
           cat <<'EOF' >> ksrc/.config
           CONFIG_LOCALVERSION="-android11-2-ga2d633f748bc-dirty"
           # CONFIG_LOCALVERSION_AUTO is not set
+          # Disable Khadas board fan MCU (defaults to y in LineageOS tree; not present on STB and calls modular meson_get_temperature)
+          # CONFIG_KHADAS_MCU is not set
           # SukiSU-Nova builtin-new (native 5.4, Clang CFI safe)
           CONFIG_KSU=y
           CONFIG_KSU_HACK_ARM64_BRANCH_LINK=y
