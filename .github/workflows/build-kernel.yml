@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [sukisu-ralink, pure-control]
+        variant: [sukisu-ralink, pure-diag]
 
     steps:
       - name: Checkout repository
@@ -68,6 +68,9 @@ jobs:
             grep -n -C 3 "ksud.gz" ksrc/KernelSU/kernel/runtime/ksud_integration.c
           fi
           python3 scripts/patch_stb_compat.py ksrc
+          if [ "${{ matrix.variant }}" = "pure-diag" ]; then
+            python3 scripts/patch_diag_probe.py ksrc
+          fi
 
       - name: Configure kernel (${{ matrix.variant }})
         run: |
