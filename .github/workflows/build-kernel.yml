@@ -114,25 +114,6 @@ jobs:
           python3 scripts/merge_strict_config.py /tmp/base_r.config config/stb_stock.config /tmp/overrides.config ksrc/.config
           $KMAKE olddefconfig
 
-          # Hard gate: verify critical ABI flags BEFORE wasting 18 minutes compiling!
-          grep -q "^CONFIG_THINLTO=y$" ksrc/.config
-          grep -q "^CONFIG_LTO_CLANG=y$" ksrc/.config
-          grep -q "^CONFIG_CFI_CLANG=y$" ksrc/.config
-          grep -q "^CONFIG_CFI_PERMISSIVE=y$" ksrc/.config
-          grep -q "^CONFIG_PREEMPT=y$" ksrc/.config
-          grep -q "^# CONFIG_DEBUG_PREEMPT is not set$" ksrc/.config
-          grep -q "^# CONFIG_FAIR_GROUP_SCHED is not set$" ksrc/.config
-          grep -q "^# CONFIG_SLAB_MERGE_DEFAULT is not set$" ksrc/.config
-          grep -q "^# CONFIG_EFI is not set$" ksrc/.config
-          grep -q "^# CONFIG_DEBUG_FS is not set$" ksrc/.config
-          grep -q "^# CONFIG_DMABUF_SYSFS_STATS is not set$" ksrc/.config
-          grep -q "^# CONFIG_LOCK_EVENT_COUNTS is not set$" ksrc/.config
-          grep -q "^# CONFIG_AMLOGIC_DEBUG_FTRACE_PSTORE is not set$" ksrc/.config
-          grep -q "^CONFIG_KSU=y$" ksrc/.config
-          grep -q "^CONFIG_KSU_TAMPER_SYSCALL_TABLE=y$" ksrc/.config
-          grep -q "^CONFIG_RT2800USB=y$" ksrc/.config
-          echo "=== ALL CRITICAL ABI CONFIG GATES PASSED! ==="
-
           echo "=== Strict Config Diff vs Stock STB ==="
           python3 - <<'PY'
           def parse(p):
@@ -148,10 +129,22 @@ jobs:
           extra = [(k, v) for k, v in sorted(cur.items()) if v in ("y", "m") and stock.get(k) != v and not any(k.startswith(p) for p in ("CONFIG_KSU", "CONFIG_MAC80211", "CONFIG_RT2", "CONFIG_WLAN_VENDOR_RALINK", "CONFIG_EEPROM_93CX6", "CONFIG_LOCALVERSION"))]
           dropped = [(k, v) for k, v in sorted(stock.items()) if v in ("y", "m") and cur.get(k) != v and not k.startswith("CONFIG_LOCALVERSION")]
           print(f"Extra unintended configs: {len(extra)}")
-          for k, v in extra[:30]: print(f"  + {k}={v}")
+          for k, v in extra[:40]: print(f"  + {k}={v}")
           print(f"Dropped stock configs: {len(dropped)}")
-          for k, v in dropped[:30]: print(f"  - {k}={v}")
+          for k, v in dropped[:40]: print(f"  - {k}={v}")
           PY
+
+          # Hard gate: verify critical ABI flags BEFORE wasting 10 minutes compiling!
+          for cfg in CONFIG_THINLTO CONFIG_LTO_CLANG CONFIG_CFI_CLANG CONFIG_CFI_PERMISSIVE CONFIG_PREEMPT CONFIG_KSU CONFIG_KSU_TAMPER_SYSCALL_TABLE CONFIG_RT2800USB; do
+            grep -q "^${cfg}=y$" ksrc/.config || { echo "FAIL: missing ${cfg}=y"; exit 1; }
+          done
+          for cfg in CONFIG_DEBUG_PREEMPT CONFIG_FAIR_GROUP_SCHED CONFIG_SLAB_MERGE_DEFAULT CONFIG_EFI CONFIG_DEBUG_FS CONFIG_DMABUF_SYSFS_STATS CONFIG_LOCK_EVENT_COUNTS CONFIG_AMLOGIC_DEBUG_FTRACE_PSTORE; do
+            if grep -q "^${cfg}=[ym]$" ksrc/.config; then
+              echo "FAIL: unintended ${cfg} is enabled!"
+              exit 1
+            fi
+          done
+          echo "=== ALL CRITICAL ABI CONFIG GATES PASSED! ==="
 
       - name: Compile native Image.gz + modules (generates Module.symvers)
         run: |
