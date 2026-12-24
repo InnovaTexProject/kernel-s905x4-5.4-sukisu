@@ -66,7 +66,42 @@ if "extern_bt_set_enable" not in txt:
     wifi_c.write_text(txt.replace(anchor, add, 1))
     print("Patched extern_bt_set_enable")
 
-# 4. kernel/module.c -> soften check_version CRC rejection on matching 5.4.125 vermagic
+# 4. drivers/amlogic/memory_ext/aml_cma.c -> export ion_cma_allocated (required by aml_media.ko)
+cma_c = ksrc / "drivers/amlogic/memory_ext/aml_cma.c"
+txt = cma_c.read_text()
+if "EXPORT_SYMBOL(ion_cma_allocated)" not in txt:
+    anchor = "static atomic_t cma_allocate;"
+    assert anchor in txt, "cma_allocate not found in aml_cma.c"
+    txt = txt.replace(
+        anchor,
+        anchor + "\n\nunsigned long ion_cma_allocated;\nEXPORT_SYMBOL(ion_cma_allocated);\n",
+        1,
+    )
+    cma_c.write_text(txt)
+    print("Patched EXPORT_SYMBOL(ion_cma_allocated)")
+
+# 5. drivers/amlogic/secmon/secmon.c -> export get_secmon_sharemem_{in,out}_size (required by dolby_fw.ko)
+sec_c = ksrc / "drivers/amlogic/secmon/secmon.c"
+txt = sec_c.read_text()
+if "EXPORT_SYMBOL(get_secmon_sharemem_in_size)" not in txt:
+    anchor = "static int secmon_dev_registered = DEV_UNREGISTED;"
+    assert anchor in txt, "secmon_dev_registered not found in secmon.c"
+    txt = txt.replace(
+        anchor,
+        "unsigned int sharemem_in_size = IN_SIZE;\nunsigned int sharemem_out_size = OUT_SIZE;\n" + anchor,
+        1,
+    )
+    add_sec = (
+        "\nunsigned int get_secmon_sharemem_in_size(void)\n{\n\treturn sharemem_in_size;\n}\n"
+        "EXPORT_SYMBOL(get_secmon_sharemem_in_size);\n"
+        "unsigned int get_secmon_sharemem_out_size(void)\n{\n\treturn sharemem_out_size;\n}\n"
+        "EXPORT_SYMBOL(get_secmon_sharemem_out_size);\n"
+    )
+    txt = txt.rstrip() + "\n" + add_sec
+    sec_c.write_text(txt)
+    print("Patched get_secmon_sharemem_{in,out}_size in secmon.c")
+
+# 6. kernel/module.c -> soften check_version CRC rejection on matching 5.4.125 vermagic
 mod_c = ksrc / "kernel/module.c"
 txt = mod_c.read_text()
 old_ret = "return ignore_check_version;"
